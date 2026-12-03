@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Users,
   ShoppingBag,
@@ -12,10 +12,8 @@ import {
   Clock,
   CheckCircle2,
   AlertCircle,
-  ArrowUpRight,
   ShieldCheck,
 } from "lucide-react";
-import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
 type DashboardStats = {
@@ -29,15 +27,8 @@ type DashboardStats = {
   completedOrders: number;
 };
 
-const menuItems = [
-  { title: "Пайдаланушылар", description: "Тіркелген пайдаланушылар", href: "/admin/users", icon: Users },
-  { title: "Тапсырыстар", description: "Барлық тапсырыстарды басқару", href: "/admin/orders", icon: ShoppingBag },
-  { title: "Дрондар", description: "Дрондардың жағдайын бақылау", href: "/admin/drones", icon: Plane },
-  { title: "Модераторлар", description: "Модераторларды басқару", href: "/admin/moderators", icon: UserCog },
-];
-
 export default function AdminPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [stats, setStats] = useState<DashboardStats>({
     users: 0,
@@ -156,6 +147,7 @@ export default function AdminPage() {
               модераторларды және дрондарды басқара аласыз.
             </p>
           </div>
+
           <div className="hidden h-24 w-24 items-center justify-center rounded-3xl border border-blue-300/20 bg-blue-400/10 sm:flex">
             <ShieldCheck size={48} className="text-blue-300" />
           </div>
@@ -176,12 +168,16 @@ export default function AdminPage() {
             Supabase базасынан алынған мәліметтер
           </p>
         </div>
+
         <button
           onClick={loadDashboard}
           disabled={loading}
           className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-slate-300 transition hover:bg-white/10 disabled:opacity-50"
         >
-          <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+          <RefreshCw
+            size={16}
+            className={loading ? "animate-spin" : ""}
+          />
           Жаңарту
         </button>
       </div>
@@ -189,6 +185,7 @@ export default function AdminPage() {
       <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {statCards.map((card) => {
           const Icon = card.icon;
+
           return (
             <div
               key={card.title}
@@ -198,20 +195,28 @@ export default function AdminPage() {
                 <div className={`rounded-xl p-3 ${card.bg}`}>
                   <Icon size={22} className={card.color} />
                 </div>
-                <ArrowUpRight size={18} className="text-slate-600" />
               </div>
-              <p className="mt-5 text-sm text-slate-400">{card.title}</p>
+
+              <p className="mt-5 text-sm text-slate-400">
+                {card.title}
+              </p>
+
               <p className="mt-1 text-3xl font-bold">
                 {loading ? "..." : card.value.toLocaleString("kk-KZ")}
               </p>
-              <p className="mt-2 text-xs text-slate-500">{card.description}</p>
+
+              <p className="mt-2 text-xs text-slate-500">
+                {card.description}
+              </p>
             </div>
           );
         })}
       </div>
 
       <div>
-        <h2 className="text-lg font-bold">Жүйенің ағымдағы жағдайы</h2>
+        <h2 className="text-lg font-bold">
+          Жүйенің ағымдағы жағдайы
+        </h2>
         <p className="mt-1 text-sm text-slate-500">
           Тапсырыстар мен дрондардың жұмыс көрсеткіштері
         </p>
@@ -219,68 +224,55 @@ export default function AdminPage() {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[
-          { title: "Бос дрондар", value: stats.freeDrones, icon: CheckCircle2, color: "text-emerald-400" },
-          { title: "Ұшудағы дрондар", value: stats.flyingDrones, icon: Plane, color: "text-blue-400" },
-          { title: "Күтудегі тапсырыстар", value: stats.pendingOrders, icon: Clock, color: "text-amber-400" },
-          { title: "Аяқталған тапсырыстар", value: stats.completedOrders, icon: Package, color: "text-violet-400" },
+          {
+            title: "Бос дрондар",
+            value: stats.freeDrones,
+            icon: CheckCircle2,
+            color: "text-emerald-400",
+          },
+          {
+            title: "Ұшудағы дрондар",
+            value: stats.flyingDrones,
+            icon: Plane,
+            color: "text-blue-400",
+          },
+          {
+            title: "Күтудегі тапсырыстар",
+            value: stats.pendingOrders,
+            icon: Clock,
+            color: "text-amber-400",
+          },
+          {
+            title: "Аяқталған тапсырыстар",
+            value: stats.completedOrders,
+            icon: Package,
+            color: "text-violet-400",
+          },
         ].map((item) => {
           const Icon = item.icon;
+
           return (
-            <div key={item.title} className="rounded-2xl border border-white/10 bg-[#111b2c] p-5">
+            <div
+              key={item.title}
+              className="rounded-2xl border border-white/10 bg-[#111b2c] p-5"
+            >
               <div className="flex items-center gap-3">
                 <div className="rounded-xl bg-white/5 p-3">
                   <Icon className={item.color} size={21} />
                 </div>
+
                 <div>
-                  <p className="text-sm text-slate-400">{item.title}</p>
-                  <p className="text-2xl font-bold">{loading ? "..." : item.value}</p>
+                  <p className="text-sm text-slate-400">
+                    {item.title}
+                  </p>
+                  <p className="text-2xl font-bold">
+                    {loading ? "..." : item.value}
+                  </p>
                 </div>
               </div>
             </div>
           );
         })}
-      </div>
-
-      <div>
-        <h2 className="text-lg font-bold">Әкімшілік бөлімдер</h2>
-        <p className="mt-1 text-sm text-slate-500">
-          Басқару үшін қажетті бөлімді таңдаңыз
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {menuItems.map((item) => {
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className="group flex items-center gap-4 rounded-2xl border border-white/10 bg-[#111b2c] p-5 transition hover:border-blue-400/40 hover:bg-[#16243a]"
-            >
-              <div className="rounded-xl bg-blue-500/10 p-3 text-blue-400 transition group-hover:bg-blue-500/20">
-                <Icon size={23} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h3 className="font-semibold">{item.title}</h3>
-                <p className="mt-1 text-xs text-slate-500">{item.description}</p>
-              </div>
-              <ArrowUpRight size={19} className="text-slate-600 transition group-hover:text-blue-400" />
-            </Link>
-          );
-        })}
-        <Link
-          href="/admin/analytics"
-          className="group flex items-center gap-4 rounded-2xl border border-white/10 bg-[#111b2c] p-5 transition hover:border-blue-400/40 hover:bg-[#16243a]"
-        >
-          <div className="rounded-xl bg-cyan-500/10 p-3 text-cyan-400">
-            <ShoppingBag size={23} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <h3 className="font-semibold">Аналитика</h3>
-            <p className="mt-1 text-xs text-slate-500">Жүйе статистикасы</p>
-          </div>
-          <ArrowUpRight size={19} className="text-slate-600" />
-        </Link>
       </div>
     </div>
   );

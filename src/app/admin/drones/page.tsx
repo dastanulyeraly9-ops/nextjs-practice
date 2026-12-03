@@ -20,7 +20,7 @@ import {
   CheckCircle2,
   RefreshCw,
   Send,
-  LogOut,
+  Loader2,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -111,6 +111,9 @@ export default function AdminDronesPage() {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [mapError, setMapError] = useState("");
+  const [highlightedDroneId, setHighlightedDroneId] = useState<string | null>(
+    null
+  );
 
   const loadData = useCallback(async () => {
     const {
@@ -148,9 +151,7 @@ export default function AdminDronesPage() {
     ]);
 
     if (droneResult.error) {
-      setNotice(
-        "Дрондарды жүктеу қатесі: " + droneResult.error.message
-      );
+      setNotice("Дрондарды жүктеу қатесі: " + droneResult.error.message);
     } else {
       setDrones((droneResult.data || []) as Drone[]);
     }
@@ -162,7 +163,6 @@ export default function AdminDronesPage() {
     setLoading(false);
   }, [router, supabase]);
 
-  // Деректерді жүктеу және Realtime
   useEffect(() => {
     loadData();
 
@@ -192,6 +192,32 @@ export default function AdminDronesPage() {
       supabase.removeChannel(channel);
     };
   }, [loadData, supabase]);
+
+  // Қоңыраудан келген дронды белгілеу және оған айналдыру
+  useEffect(() => {
+    if (loading || drones.length === 0) return;
+
+    const targetId = new URLSearchParams(window.location.search).get("drone");
+
+    if (!targetId) return;
+
+    const targetDrone = drones.find((drone) => drone.id === targetId);
+
+    if (!targetDrone) return;
+
+    setHighlightedDroneId(targetId);
+
+    const timer = window.setTimeout(() => {
+      document
+        .getElementById(`drone-${targetId}`)
+        ?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+    }, 300);
+
+    return () => window.clearTimeout(timer);
+  }, [drones, loading]);
 
   // Картаны браузерде ғана іске қосу
   useEffect(() => {
@@ -315,7 +341,12 @@ export default function AdminDronesPage() {
               ? "#0891b2"
               : drone.status === "Бос"
                 ? "#059669"
-                : "#d97706";
+                : drone.status === "Ақау анықталды" ||
+                    drone.status === "Толық техникалық жарамсыз"
+                  ? "#ea580c"
+                  : drone.status === "Техникалық жұмыс жүргізілуде"
+                    ? "#2563eb"
+                    : "#d97706";
 
           const icon = L.divIcon({
             className: "",
@@ -339,10 +370,7 @@ export default function AdminDronesPage() {
             iconAnchor: [19, 19],
           });
 
-          const marker = L.marker(
-            [point.lat, point.lon],
-            { icon }
-          );
+          const marker = L.marker([point.lat, point.lon], { icon });
 
           const order = orders.find(
             (item) => item.drone_id === drone.id
@@ -390,9 +418,80 @@ export default function AdminDronesPage() {
     if (error) {
       setNotice("Өзгерісті сақтау мүмкін болмады: " + error.message);
     } else {
+      setNotice(`Дрон ${drone.drone_number} бойынша өзгеріс сақталды.`);
+      await loadData();
+    }
+
+    setSavingId(null);
+  };
+
+  // Әкімші дронды ақаулы деп белгілейді
+  const markDroneFaulty = async (drone: Drone) => {
+    const reason = window.prompt(
+      `Дрон ${drone.drone_number} ақауының себебін жазыңыз:`
+    );
+
+    if (reason === null) return;
+
+    if (!reason.trim()) {
+      setNotice("Ақау себебін енгізу қажет.");
+      return;
+    }
+
+    setSavingId(drone.id);
+    setNotice("");
+
+    const { data, error } = await supabase
+      .from("drones")
+      .update({
+        status: "Ақау анықталды",
+        unavailable_reason: reason.trim(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", drone.id)
+      .in("status", ["Бос", "Зарядталуда"])
+      .select("id");
+
+    if (error) {
+      setNotice("Ақауды белгілеу мүмкін болмады: " + error.message);
+    } else if (!data || data.length === 0) {
+      setNotice("Дронның күйі өзгерген. Бетті жаңартып көріңіз.");
+    } else {
+      setNotice(`Дрон ${drone.drone_number} ақаулы деп белгіленді.`);
+      await loadData();
+    }
+
+    setSavingId(null);
+  };
+
+  // Ақау жойылған соң дронды бос күйге қайтару
+  const resolveDroneFault = async (drone: Drone) => {
+    setSavingId(drone.id);
+    setNotice("");
+
+    const { error } = await supabase
+      .from("drones")
+      .update({
+        status: "Бос",
+        unavailable_reason: null,
+        admin_message: "Ақау жойылды. Дрон қайтадан пайдалануға дайын.",
+        admin_message_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", drone.id)
+      .in("status", [
+        "Ақау анықталды",
+        "Толық техникалық жарамсыз",
+        "Техникалық жұмыс жүргізілуде",
+      ]);
+
+    if (error) {
+      setNotice("Дрон күйін өзгерту мүмкін болмады: " + error.message);
+    } else {
       setNotice(
-        `Дрон ${drone.drone_number} бойынша өзгеріс сақталды.`
+        `Дрон ${drone.drone_number} қайтадан бос дрондар қатарына қосылды.`
       );
+      setHighlightedDroneId(null);
       await loadData();
     }
 
@@ -423,9 +522,7 @@ export default function AdminDronesPage() {
     if (error) {
       setNotice("Хабарлама жіберілмеді: " + error.message);
     } else {
-      setNotice(
-        `Дрон ${drone.drone_number}: хабарлама жіберілді.`
-      );
+      setNotice(`Дрон ${drone.drone_number}: хабарлама жіберілді.`);
 
       setDrafts((previous) => ({
         ...previous,
@@ -436,11 +533,6 @@ export default function AdminDronesPage() {
     }
 
     setSavingId(null);
-  };
-
-  const logout = async () => {
-    await supabase.auth.signOut();
-    router.replace("/login");
   };
 
   const flyingCount = drones.filter(
@@ -460,365 +552,358 @@ export default function AdminDronesPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#080f1c] text-gray-300">
+      <div className="flex min-h-[50vh] w-full items-center justify-center text-gray-300">
+        <Loader2 className="mr-3 animate-spin" size={22} />
         Дрондар жүктелуде...
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#080f1c] text-white">
-      <aside className="fixed left-0 top-0 hidden h-screen w-64 border-r border-white/10 bg-[#0c1728] p-6 lg:block">
-        <div className="mb-10 flex items-center gap-3">
-          <div className="rounded-xl bg-cyan-500/15 p-3 text-cyan-400">
-            <Plane size={25} />
-          </div>
+    <div className="w-full min-w-0 space-y-8 text-white">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-sm text-cyan-400">
+            Q&apos;Fly / Әкімші
+          </p>
 
-          <div>
-            <h1 className="text-xl font-black">Q&apos;Fly</h1>
-            <p className="text-xs text-gray-500">Әкімші панелі</p>
-          </div>
+          <h2 className="mt-2 text-3xl font-black">
+            Дрондарды басқару
+          </h2>
+
+          <p className="mt-2 text-sm text-gray-400">
+            Дрондардың орналасуы, күйі және техникалық жағдайы
+          </p>
         </div>
-
-        <nav className="space-y-2">
-          {[
-            ["Басты бет", "/admin"],
-            ["Пайдаланушылар", "/admin/users"],
-            ["Тапсырыстар", "/admin/orders"],
-            ["Дрондар", "/admin/drones"],
-            ["Модераторлар", "/admin/moderators"],
-            ["Аналитика", "/admin/analytics"],
-            ["Баптаулар", "/admin/settings"],
-          ].map(([label, href]) => (
-            <button
-              key={href}
-              onClick={() => router.push(href)}
-              className={`w-full rounded-xl px-4 py-3 text-left text-sm transition ${
-                href === "/admin/drones"
-                  ? "bg-cyan-500/15 font-bold text-cyan-400"
-                  : "text-gray-400 hover:bg-white/5 hover:text-white"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
 
         <button
-          onClick={logout}
-          className="absolute bottom-6 left-6 flex items-center gap-3 rounded-xl px-4 py-3 text-sm text-gray-400 hover:bg-white/5 hover:text-red-400"
+          onClick={loadData}
+          disabled={loading}
+          className="flex shrink-0 items-center gap-2 rounded-xl border border-white/10 bg-[#111c2e] px-4 py-3 text-sm text-gray-300 transition hover:bg-white/10 disabled:opacity-50"
         >
-          <LogOut size={18} />
-          Шығу
+          <RefreshCw size={17} />
+          Жаңарту
         </button>
-      </aside>
+      </div>
 
-      <main className="mx-auto max-w-7xl p-5 lg:ml-64 lg:p-8">
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <p className="text-sm text-cyan-400">
-              Q&apos;Fly / Әкімші
-            </p>
+      {notice && (
+        <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/10 p-4 text-sm text-cyan-300">
+          {notice}
+        </div>
+      )}
 
-            <h2 className="mt-2 text-3xl font-black">
-              Дрондарды басқару
-            </h2>
+      <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          {
+            label: "Барлық дрон",
+            value: drones.length,
+            icon: Plane,
+            color: "text-cyan-400",
+          },
+          {
+            label: "Бос дрондар",
+            value: freeCount,
+            icon: CheckCircle2,
+            color: "text-emerald-400",
+          },
+          {
+            label: "Ұшуда",
+            value: flyingCount,
+            icon: MapPin,
+            color: "text-blue-400",
+          },
+          {
+            label: "Жөндеу / ақау",
+            value: repairCount,
+            icon: Wrench,
+            color: "text-orange-400",
+          },
+        ].map((item) => {
+          const Icon = item.icon;
 
-            <p className="mt-2 text-sm text-gray-400">
-              Дрондардың орналасуы, күйі және техникалық жағдайы
-            </p>
-          </div>
+          return (
+            <div
+              key={item.label}
+              className="min-w-0 rounded-2xl border border-white/10 bg-[#111c2e] p-5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm text-gray-400">{item.label}</p>
+                <Icon className={item.color} size={21} />
+              </div>
 
-          <button
-            onClick={loadData}
-            className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#111c2e] px-4 py-3 text-sm text-gray-300 hover:bg-white/10"
-          >
-            <RefreshCw size={17} />
-            Жаңарту
-          </button>
+              <p className="mt-4 text-3xl font-black">{item.value}</p>
+            </div>
+          );
+        })}
+      </div>
+
+      <section className="min-w-0 overflow-hidden rounded-2xl border border-white/10 bg-[#111c2e]">
+        <div className="border-b border-white/10 p-5">
+          <h3 className="text-lg font-bold">Дрондардың картасы</h3>
+
+          <p className="mt-1 text-xs text-gray-400">
+            Бос дрондар хабта, ал ұшудағы және басқа күйдегі дрондар координаталары бойынша көрсетіледі
+          </p>
         </div>
 
-        {notice && (
-          <div className="mb-5 rounded-xl border border-cyan-500/20 bg-cyan-500/10 p-4 text-sm text-cyan-300">
-            {notice}
+        {mapError && (
+          <div className="border-b border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300">
+            {mapError}
           </div>
         )}
 
-        <div className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {[
-            {
-              label: "Барлық дрон",
-              value: drones.length,
-              icon: Plane,
-              color: "text-cyan-400",
-            },
-            {
-              label: "Бос дрондар",
-              value: freeCount,
-              icon: CheckCircle2,
-              color: "text-emerald-400",
-            },
-            {
-              label: "Ұшуда",
-              value: flyingCount,
-              icon: MapPin,
-              color: "text-blue-400",
-            },
-            {
-              label: "Жөндеу / ақау",
-              value: repairCount,
-              icon: Wrench,
-              color: "text-orange-400",
-            },
-          ].map((item) => {
-            const Icon = item.icon;
+        <div
+          ref={mapElementRef}
+          className="h-[430px] w-full bg-gray-200"
+          style={{ minHeight: "430px" }}
+        />
 
-            return (
-              <div
-                key={item.label}
-                className="rounded-2xl border border-white/10 bg-[#111c2e] p-5"
-              >
-                <div className="flex items-center justify-between">
-                  <p className="text-sm text-gray-400">
-                    {item.label}
-                  </p>
-                  <Icon className={item.color} size={21} />
-                </div>
+        <div className="flex flex-wrap gap-5 border-t border-white/10 p-4 text-xs text-gray-400">
+          <span className="flex items-center gap-2">
+            <span className="h-3 w-3 rounded-full bg-emerald-500" />
+            Бос / хаб
+          </span>
 
-                <p className="mt-4 text-3xl font-black">
-                  {item.value}
-                </p>
-              </div>
-            );
-          })}
+          <span className="flex items-center gap-2">
+            <span className="h-3 w-3 rounded-full bg-cyan-500" />
+            Ұшуда
+          </span>
+
+          <span className="flex items-center gap-2">
+            <span className="h-3 w-3 rounded-full bg-orange-500" />
+            Ақаулы
+          </span>
+
+          <span className="flex items-center gap-2">
+            <span className="h-3 w-3 rounded-full bg-blue-500" />
+            Жөндеуде
+          </span>
+        </div>
+      </section>
+
+      <section className="min-w-0">
+        <div className="mb-4">
+          <h3 className="text-xl font-bold">Дрондар тізімі</h3>
+
+          <p className="mt-1 text-sm text-gray-400">
+            Модератор белгілеген ақауларды осы жерден басқарасыз
+          </p>
         </div>
 
-        <section className="mb-8 overflow-hidden rounded-2xl border border-white/10 bg-[#111c2e]">
-          <div className="border-b border-white/10 p-5">
-            <h3 className="text-lg font-bold">
-              Дрондардың картасы
-            </h3>
+        <div className="grid min-w-0 gap-4 xl:grid-cols-2">
+          {drones.map((drone) => {
+            const order = orders.find(
+              (item) => item.drone_id === drone.id
+            );
 
-            <p className="mt-1 text-xs text-gray-400">
-              Бос дрондар хабта, ал ұшудағы дрондар координаталары бойынша көрсетіледі
-            </p>
-          </div>
+            const needsRepair =
+              drone.status === "Ақау анықталды" ||
+              drone.status === "Толық техникалық жарамсыз";
 
-          {mapError && (
-            <div className="border-b border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300">
-              {mapError}
-            </div>
-          )}
+            const canMarkFaulty =
+              drone.status === "Бос" || drone.status === "Зарядталуда";
 
-          <div
-            ref={mapElementRef}
-            className="h-[430px] w-full bg-gray-200"
-            style={{ minHeight: "430px" }}
-          />
+            const isUnderRepair =
+              drone.status === "Техникалық жұмыс жүргізілуде";
 
-          <div className="flex flex-wrap gap-5 border-t border-white/10 p-4 text-xs text-gray-400">
-            <span className="flex items-center gap-2">
-              <span className="h-3 w-3 rounded-full bg-emerald-500" />
-              Бос / хаб
-            </span>
+            const isFaulty =
+              needsRepair || isUnderRepair;
 
-            <span className="flex items-center gap-2">
-              <span className="h-3 w-3 rounded-full bg-cyan-500" />
-              Ұшуда
-            </span>
-
-            <span className="flex items-center gap-2">
-              <span className="h-3 w-3 rounded-full bg-amber-500" />
-              Басқа күй
-            </span>
-          </div>
-        </section>
-
-        <section>
-          <div className="mb-4">
-            <h3 className="text-xl font-bold">
-              Дрондар тізімі
-            </h3>
-
-            <p className="mt-1 text-sm text-gray-400">
-              Модератор белгілеген ақауларды осы жерден басқарасыз
-            </p>
-          </div>
-
-          <div className="grid gap-4 xl:grid-cols-2">
-            {drones.map((drone) => {
-              const order = orders.find(
-                (item) => item.drone_id === drone.id
-              );
-
-              const needsRepair =
-                drone.status === "Ақау анықталды" ||
-                drone.status === "Толық техникалық жарамсыз";
-
-              return (
-                <article
-                  key={drone.id}
-                  className="rounded-2xl border border-white/10 bg-[#111c2e] p-5"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="rounded-xl bg-cyan-500/10 p-3 text-cyan-400">
-                        <Plane size={23} />
-                      </div>
-
-                      <div>
-                        <h4 className="text-lg font-bold">
-                          Q&apos;Fly — {drone.drone_number}
-                        </h4>
-
-                        <p className="text-xs text-gray-500">
-                          Дрон нөмірі: {drone.drone_number}
-                        </p>
-                      </div>
+            return (
+              <article
+                id={`drone-${drone.id}`}
+                key={drone.id}
+                className={`min-w-0 rounded-2xl border p-5 transition ${
+                  highlightedDroneId === drone.id
+                    ? "border-orange-400 ring-2 ring-orange-400/30 bg-orange-500/[0.06]"
+                    : "border-white/10 bg-[#111c2e]"
+                }`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="shrink-0 rounded-xl bg-cyan-500/10 p-3 text-cyan-400">
+                      <Plane size={23} />
                     </div>
 
-                    <span
-                      className={`rounded-full border px-3 py-2 text-xs font-bold ${
-                        statusStyles[drone.status]
-                      }`}
-                    >
-                      {drone.status}
+                    <div className="min-w-0">
+                      <h4 className="text-lg font-bold">
+                        Q&apos;Fly — {drone.drone_number}
+                      </h4>
+
+                      <p className="text-xs text-gray-500">
+                        Дрон нөмірі: {drone.drone_number}
+                      </p>
+                    </div>
+                  </div>
+
+                  <span
+                    className={`rounded-full border px-3 py-2 text-xs font-bold ${
+                      statusStyles[drone.status] ||
+                      "border-white/10 bg-white/5 text-gray-400"
+                    }`}
+                  >
+                    {drone.status}
+                  </span>
+                </div>
+
+                <div className="mt-5">
+                  <div className="mb-2 flex items-center justify-between text-sm">
+                    <span className="flex items-center gap-2 text-gray-400">
+                      <Battery size={17} />
+                      Батарея
+                    </span>
+
+                    <span className="font-bold">
+                      {drone.battery_percent}%
                     </span>
                   </div>
 
-                  <div className="mt-5">
-                    <div className="mb-2 flex items-center justify-between text-sm">
-                      <span className="flex items-center gap-2 text-gray-400">
-                        <Battery size={17} />
-                        Батарея
-                      </span>
-
-                      <span className="font-bold">
-                        {drone.battery_percent}%
-                      </span>
-                    </div>
-
-                    <div className="h-2 overflow-hidden rounded-full bg-white/10">
-                      <div
-                        className={`h-full rounded-full ${
-                          drone.battery_percent <= 20
-                            ? "bg-red-500"
-                            : drone.battery_percent <= 50
-                              ? "bg-amber-400"
-                              : "bg-emerald-400"
-                        }`}
-                        style={{
-                          width: `${drone.battery_percent}%`,
-                        }}
-                      />
-                    </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className={`h-full rounded-full ${
+                        drone.battery_percent <= 20
+                          ? "bg-red-500"
+                          : drone.battery_percent <= 50
+                            ? "bg-amber-400"
+                            : "bg-emerald-400"
+                      }`}
+                      style={{
+                        width: `${Math.max(
+                          0,
+                          Math.min(100, drone.battery_percent)
+                        )}%`,
+                      }}
+                    />
                   </div>
+                </div>
 
-                  {order && (
-                    <div className="mt-4 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-4">
-                      <p className="text-xs font-bold text-cyan-400">
-                        Қазіргі тапсырыс: {order.order_number}
-                      </p>
+                {order && (
+                  <div className="mt-4 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-4">
+                    <p className="text-xs font-bold text-cyan-400">
+                      Қазіргі тапсырыс: {order.order_number}
+                    </p>
 
-                      <p className="mt-2 text-xs text-gray-400">
-                        Жеткізу мекенжайы:
-                      </p>
+                    <p className="mt-2 text-xs text-gray-400">
+                      Жеткізу мекенжайы:
+                    </p>
 
-                      <p className="mt-1 text-sm text-white">
-                        {order.delivery_address}
-                      </p>
-                    </div>
-                  )}
+                    <p className="mt-1 text-sm text-white">
+                      {order.delivery_address}
+                    </p>
+                  </div>
+                )}
 
-                  {drone.unavailable_reason && (
-                    <div className="mt-4 flex gap-2 rounded-xl border border-orange-500/20 bg-orange-500/5 p-3 text-sm text-orange-300">
-                      <AlertTriangle size={18} className="shrink-0" />
+                {drone.unavailable_reason && (
+                  <div className="mt-4 flex gap-2 rounded-xl border border-orange-500/20 bg-orange-500/5 p-3 text-sm text-orange-300">
+                    <AlertTriangle size={18} className="shrink-0" />
+                    <div>
+                      <p className="mb-1 font-semibold">Ақау себебі</p>
                       {drone.unavailable_reason}
                     </div>
-                  )}
+                  </div>
+                )}
 
-                  {drone.admin_message && (
-                    <div className="mt-4 rounded-xl border border-blue-500/20 bg-blue-500/5 p-3">
-                      <p className="text-xs font-bold text-blue-400">
-                        Модераторға соңғы хабарлама
+                {drone.admin_message && (
+                  <div className="mt-4 rounded-xl border border-blue-500/20 bg-blue-500/5 p-3">
+                    <p className="text-xs font-bold text-blue-400">
+                      Соңғы хабарлама
+                    </p>
+
+                    <p className="mt-2 text-sm text-gray-300">
+                      {drone.admin_message}
+                    </p>
+
+                    {drone.admin_message_at && (
+                      <p className="mt-2 text-[11px] text-gray-500">
+                        {new Date(
+                          drone.admin_message_at
+                        ).toLocaleString("kk-KZ")}
                       </p>
+                    )}
+                  </div>
+                )}
 
-                      <p className="mt-2 text-sm text-gray-300">
-                        {drone.admin_message}
-                      </p>
+                {canMarkFaulty && (
+                  <button
+                    disabled={savingId === drone.id}
+                    onClick={() => markDroneFaulty(drone)}
+                    className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm font-bold text-red-300 transition hover:bg-red-500/20 disabled:opacity-50"
+                  >
+                    <AlertTriangle size={17} />
+                    {savingId === drone.id
+                      ? "Сақталуда..."
+                      : "Ақаулы деп белгілеу"}
+                  </button>
+                )}
 
-                      {drone.admin_message_at && (
-                        <p className="mt-2 text-[11px] text-gray-500">
-                          {new Date(
-                            drone.admin_message_at
-                          ).toLocaleString("kk-KZ")}
-                        </p>
-                      )}
-                    </div>
-                  )}
+                {needsRepair && (
+                  <button
+                    disabled={savingId === drone.id}
+                    onClick={() =>
+                      updateDrone(
+                        drone,
+                        "Техникалық жұмыс жүргізілуде",
+                        "Админ дронды жөндеуге қабылдады. Жөндеу аяқталған соң дрон қайтадан бос күйге ауыстырылады."
+                      )
+                    }
+                    className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-blue-500 disabled:opacity-50"
+                  >
+                    <Wrench size={17} />
+                    {savingId === drone.id
+                      ? "Сақталуда..."
+                      : "Жөндеуге қабылдау"}
+                  </button>
+                )}
 
-                  {needsRepair && (
+                {isUnderRepair && (
+                  <div className="mt-4 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
+                    <p className="mb-2 text-sm font-bold text-blue-300">
+                      Модераторға хабарлама
+                    </p>
+
+                    <textarea
+                      value={drafts[drone.id] || ""}
+                      onChange={(event) =>
+                        setDrafts((previous) => ({
+                          ...previous,
+                          [drone.id]: event.target.value,
+                        }))
+                      }
+                      placeholder="Мысалы: Дрон жөнделіп жатыр."
+                      rows={3}
+                      className="w-full resize-none rounded-xl border border-white/10 bg-[#0c1728] p-3 text-sm text-white outline-none placeholder:text-gray-600 focus:border-cyan-500"
+                    />
+
                     <button
                       disabled={savingId === drone.id}
-                      onClick={() =>
-                        updateDrone(
-                          drone,
-                          "Техникалық жұмыс жүргізілуде",
-                          "Админ дронды жөндеуге қабылдады. Жөндеу аяқталған соң модераторға хабарлаймыз."
-                        )
-                      }
-                      className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white hover:bg-blue-500 disabled:opacity-50"
+                      onClick={() => sendMessage(drone)}
+                      className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-cyan-500 disabled:opacity-50"
                     >
-                      <Wrench size={17} />
-
+                      <Send size={16} />
                       {savingId === drone.id
-                        ? "Сақталуда..."
-                        : "Жөндеуге қабылдау"}
+                        ? "Жіберілуде..."
+                        : "Модераторға жіберу"}
                     </button>
-                  )}
+                  </div>
+                )}
 
-                  {drone.status === "Техникалық жұмыс жүргізілуде" && (
-                    <div className="mt-4 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
-                      <p className="mb-2 text-sm font-bold text-blue-300">
-                        Модераторға хабарлама
-                      </p>
-
-                      <textarea
-                        value={drafts[drone.id] || ""}
-                        onChange={(event) =>
-                          setDrafts((previous) => ({
-                            ...previous,
-                            [drone.id]: event.target.value,
-                          }))
-                        }
-                        placeholder="Мысалы: Дрон жөнделді. Қайта пайдалануға дайын."
-                        rows={3}
-                        className="w-full resize-none rounded-xl border border-white/10 bg-[#0c1728] p-3 text-sm text-white outline-none placeholder:text-gray-600 focus:border-cyan-500"
-                      />
-
-                      <button
-                        disabled={savingId === drone.id}
-                        onClick={() => sendMessage(drone)}
-                        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-bold text-white hover:bg-cyan-500 disabled:opacity-50"
-                      >
-                        <Send size={16} />
-
-                        {savingId === drone.id
-                          ? "Жіберілуде..."
-                          : "Модераторға жіберу"}
-                      </button>
-
-                      <p className="mt-3 text-xs text-gray-500">
-                        Дронды қайтадан «Бос» күйіне модератор ауыстырады.
-                      </p>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
-        </section>
-      </main>
+                {isFaulty && (
+                  <button
+                    disabled={savingId === drone.id}
+                    onClick={() => resolveDroneFault(drone)}
+                    className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    <CheckCircle2 size={17} />
+                    {savingId === drone.id
+                      ? "Сақталуда..."
+                      : "Ақау жойылды"}
+                  </button>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }

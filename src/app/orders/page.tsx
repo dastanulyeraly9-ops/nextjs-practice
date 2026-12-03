@@ -38,6 +38,34 @@ type Order = {
   delivered_at: string | null;
 };
 
+const normalizeStatus = (status: string) =>
+  (status || "").trim().toLowerCase();
+
+const WAITING_STATUSES = [
+  "тексерілуде",
+  "күтілуде",
+  "қабылданды",
+];
+
+const DELIVERING_STATUSES = ["жеткізілуде"];
+
+const COMPLETED_STATUSES = [
+  "жеткізілді",
+  "аяқталды",
+];
+
+const CANCELLED_STATUSES = [
+  "бас тартылды",
+  "қабылданбады",
+  "болдырылмады",
+];
+
+const TRACKING_STATUSES = [
+  "қабылданды",
+  "жеткізілуде",
+  "жеткізілді",
+];
+
 export default function OrdersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,7 +76,6 @@ export default function OrdersPage() {
     const supabase = createClient();
     let channel: ReturnType<typeof supabase.channel> | null = null;
     let isMounted = true;
-    let currentUserId: string | null = null;
 
     async function loadOrders() {
       const {
@@ -63,8 +90,6 @@ export default function OrdersPage() {
         setLoading(false);
         return;
       }
-
-      currentUserId = user.id;
 
       const { data, error: ordersError } = await supabase
         .from("orders")
@@ -117,19 +142,17 @@ export default function OrdersPage() {
   }, []);
 
   const getStatusStyle = (status: string) => {
-    if (status === "Жеткізілді" || status === "Аяқталды") {
+    const normalized = normalizeStatus(status);
+
+    if (COMPLETED_STATUSES.includes(normalized)) {
       return "bg-emerald-500/15 text-emerald-400 border-emerald-500/20";
     }
 
-    if (status === "Жеткізілуде") {
+    if (DELIVERING_STATUSES.includes(normalized)) {
       return "bg-cyan-500/15 text-cyan-400 border-cyan-500/20";
     }
 
-    if (
-      status === "Бас тартылды" ||
-      status === "Қабылданбады" ||
-      status === "Болдырылмады"
-    ) {
+    if (CANCELLED_STATUSES.includes(normalized)) {
       return "bg-red-500/15 text-red-400 border-red-500/20";
     }
 
@@ -137,36 +160,33 @@ export default function OrdersPage() {
   };
 
   const filteredOrders = orders.filter((order) => {
+    const status = normalizeStatus(order.status);
+
     if (filter === "Барлығы") return true;
 
     if (filter === "Күтілуде") {
-      return ["Тексерілуде", "Күтілуде", "Қабылданды"].includes(
-        order.status
-      );
+      return WAITING_STATUSES.includes(status);
     }
 
     if (filter === "Жеткізілуде") {
-      return order.status === "Жеткізілуде";
+      return DELIVERING_STATUSES.includes(status);
     }
 
     if (filter === "Аяқталды") {
-      return ["Жеткізілді", "Аяқталды"].includes(order.status);
+      return COMPLETED_STATUSES.includes(status);
     }
 
     if (filter === "Бас тартылды") {
-      return [
-        "Бас тартылды",
-        "Қабылданбады",
-        "Болдырылмады",
-      ].includes(order.status);
+      return CANCELLED_STATUSES.includes(status);
     }
 
     return true;
   });
 
-  const trackingOrder =
-    orders.find((order) => order.status === "Жеткізілуде") ||
-    orders[0];
+  // Карта тек аяқталмаған, бақылауға болатын тапсырысқа көрсетіледі.
+  const trackingOrder = orders.find((order) =>
+    TRACKING_STATUSES.includes(normalizeStatus(order.status))
+  );
 
   const formatDate = (date: string) =>
     new Date(date).toLocaleString("kk-KZ", {
@@ -210,7 +230,7 @@ export default function OrdersPage() {
           </p>
 
           <h1 className="text-3xl font-black md:text-4xl">
-            Менің тапсырыстарым
+            Тапсырыстар тарихы
           </h1>
 
           <p className="mt-3 text-gray-400">
@@ -228,23 +248,19 @@ export default function OrdersPage() {
             {
               label: "Күтілуде",
               value: orders.filter((o) =>
-                [
-                  "Тексерілуде",
-                  "Күтілуде",
-                  "Қабылданды",
-                ].includes(o.status)
+                WAITING_STATUSES.includes(normalizeStatus(o.status))
               ).length,
             },
             {
               label: "Жеткізілуде",
-              value: orders.filter(
-                (o) => o.status === "Жеткізілуде"
+              value: orders.filter((o) =>
+                DELIVERING_STATUSES.includes(normalizeStatus(o.status))
               ).length,
             },
             {
               label: "Аяқталды",
               value: orders.filter((o) =>
-                ["Жеткізілді", "Аяқталды"].includes(o.status)
+                COMPLETED_STATUSES.includes(normalizeStatus(o.status))
               ).length,
             },
           ].map((item) => (
@@ -253,9 +269,7 @@ export default function OrdersPage() {
               className="rounded-2xl border border-white/10 bg-[#111c2e] p-5"
             >
               <p className="text-sm text-gray-400">{item.label}</p>
-              <p className="mt-2 text-3xl font-black">
-                {item.value}
-              </p>
+              <p className="mt-2 text-3xl font-black">{item.value}</p>
             </div>
           ))}
         </div>
@@ -271,6 +285,7 @@ export default function OrdersPage() {
           ].map((item) => (
             <button
               key={item}
+              type="button"
               onClick={() => setFilter(item)}
               className={`rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
                 filter === item
