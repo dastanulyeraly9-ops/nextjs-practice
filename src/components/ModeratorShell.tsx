@@ -10,6 +10,7 @@ import {
   LogOut,
   ShieldCheck,
   RefreshCw,
+  UserRound,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -88,7 +89,21 @@ export default function ModeratorShell({
       href: "/moderator/drones",
       icon: Plane,
     },
+    {
+      title: "Менің профилім",
+      href: "/moderator/profile",
+      icon: UserRound,
+    },
   ];
+
+  const pageTitle =
+  pathname === "/moderator/drones"
+    ? "Дрондарды басқару"
+    : pathname === "/moderator/profile/password"
+      ? "Құпия сөзді өзгерту"
+      : pathname === "/moderator/profile"
+        ? "Менің профилім"
+        : "Тапсырыстар";
 
   return (
     <div className="min-h-screen bg-[#090d16] text-white">
@@ -136,7 +151,9 @@ export default function ModeratorShell({
               <ShieldCheck size={20} />
             </div>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">{moderatorName}</p>
+              <p className="truncate text-sm font-semibold">
+                {moderatorName}
+              </p>
               <p className="text-xs text-slate-500">Модератор</p>
             </div>
           </div>
@@ -155,14 +172,17 @@ export default function ModeratorShell({
       <div className="min-h-screen lg:ml-64">
         <header className="sticky top-0 z-20 flex items-center justify-between border-b border-white/[0.07] bg-[#090d16]/90 px-5 py-5 backdrop-blur-xl md:px-8">
           <div>
-            <p className="text-xs text-slate-500">Q'Fly / Модератор</p>
+            <p className="text-xs text-slate-500">
+              Q'Fly / Модератор
+            </p>
             <h2 className="mt-1 text-xl font-bold md:text-2xl">
-              {pathname === "/moderator/drones" ? "Дрондарды басқару" : "Тапсырыстар"}
+              {pageTitle}
             </h2>
           </div>
 
           <button
             onClick={handleLogout}
+            disabled={loggingOut}
             className="rounded-xl border border-white/10 p-2.5 text-slate-400 hover:bg-red-500/10 hover:text-red-400 lg:hidden"
             title="Жүйеден шығу"
           >
