@@ -1,4 +1,3 @@
-
 "use client";
 
 import {
@@ -54,6 +53,30 @@ type Order = {
   flight_started_at: string | null;
 };
 
+type DroneStats = {
+  drone_id: string;
+  total_orders: number | null;
+  completed_flights: number | null;
+  active_flights: number | null;
+  cancelled_orders: number | null;
+  total_distance_km: number | string | null;
+  average_duration_seconds: number | null;
+};
+
+function formatDuration(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(Number(seconds))) {
+    return "Әзірге жоқ";
+  }
+
+  const totalSeconds = Math.max(0, Math.round(Number(seconds)));
+  const minutes = Math.floor(totalSeconds / 60);
+  const remainingSeconds = totalSeconds % 60;
+
+  if (minutes === 0) return `${remainingSeconds} сек.`;
+  if (remainingSeconds === 0) return `${minutes} мин.`;
+  return `${minutes} мин. ${remainingSeconds} сек.`;
+}
+
 type Point = {
   lat: number;
   lon: number;
@@ -105,6 +128,7 @@ export default function AdminDronesPage() {
 
   const [drones, setDrones] = useState<Drone[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [droneStats, setDroneStats] = useState<Record<string, DroneStats>>({});
   const [hub, setHub] = useState<Point | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -136,7 +160,7 @@ export default function AdminDronesPage() {
       return;
     }
 
-    const [droneResult, orderResult] = await Promise.all([
+    const [droneResult, orderResult, statsResult] = await Promise.all([
       supabase
         .from("drones")
         .select("*")
@@ -148,6 +172,12 @@ export default function AdminDronesPage() {
           "id, order_number, delivery_address, pickup_address, status, drone_id, flight_started_at"
         )
         .eq("status", "Жеткізілуде"),
+
+      supabase
+        .from("drone_statistics")
+        .select(
+          "drone_id, total_orders, completed_flights, active_flights, cancelled_orders, total_distance_km, average_duration_seconds"
+        ),
     ]);
 
     if (droneResult.error) {
@@ -158,6 +188,20 @@ export default function AdminDronesPage() {
 
     if (!orderResult.error) {
       setOrders((orderResult.data || []) as Order[]);
+    }
+
+    if (statsResult.error) {
+      setNotice("Дрон статистикасын жүктеу қатесі: " + statsResult.error.message);
+    } else {
+      const statsMap = (statsResult.data || []).reduce(
+  (result: Record<string, DroneStats>, item: DroneStats) => {
+    result[item.drone_id] = item;
+    return result;
+  },
+  {} as Record<string, DroneStats>
+  );
+
+      setDroneStats(statsMap);
     }
 
     setLoading(false);
@@ -183,6 +227,15 @@ export default function AdminDronesPage() {
           event: "*",
           schema: "public",
           table: "orders",
+        },
+        () => loadData()
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "drone_flight_logs",
         },
         () => loadData()
       )
@@ -776,6 +829,78 @@ export default function AdminDronesPage() {
                     />
                   </div>
                 </div>
+
+                {(() => {
+                  const stats = droneStats[drone.id];
+
+                  return (
+                    <div className="mt-4 rounded-xl border border-white/10 bg-[#0c1728] p-4">
+                      <p className="mb-3 text-sm font-bold text-white">
+                        Жалпы статистика
+                      </p>
+
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                        <div>
+                          <p className="text-xs text-gray-500">
+                            Барлық тапсырыс
+                          </p>
+                          <p className="mt-1 text-lg font-bold">
+                            {stats?.total_orders ?? 0}
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="text-xs text-gray-500">
+                            Сәтті жеткізілген
+                          </p>
+                          <p className="mt-1 text-lg font-bold text-emerald-400">
+                            {stats?.completed_flights ?? 0}
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="text-xs text-gray-500">
+                            Белсенді жеткізу
+                          </p>
+                          <p className="mt-1 text-lg font-bold text-cyan-400">
+                            {stats?.active_flights ?? 0}
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="text-xs text-gray-500">
+                            Болдырылмаған
+                          </p>
+                          <p className="mt-1 text-lg font-bold">
+                            {stats?.cancelled_orders ?? 0}
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="text-xs text-gray-500">
+                            Жалпы қашықтық
+                          </p>
+                          <p className="mt-1 text-lg font-bold">
+                            {Number(stats?.total_distance_km ?? 0).toFixed(2)} км
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="text-xs text-gray-500">
+                            Орташа жеткізу уақыты
+                          </p>
+                          <p className="mt-1 text-lg font-bold">
+                            {formatDuration(
+                              stats?.average_duration_seconds == null
+                                ? null
+                                : Number(stats.average_duration_seconds)
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {order && (
                   <div className="mt-4 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-4">

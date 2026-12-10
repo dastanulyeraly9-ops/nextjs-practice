@@ -16,6 +16,12 @@ import {
   Wrench,
   MessageSquare,
   Clock,
+  CheckCircle2,
+  XCircle,
+  Route,
+  Timer,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 
 type Drone = {
@@ -40,6 +46,42 @@ type Order = {
   delivery_address: string | null;
 };
 
+type DroneStats = {
+  drone_id: string;
+  drone_number: string;
+  drone_status: string;
+  battery_percent: number;
+  total_flights: number;
+  completed_flights: number;
+  active_flights: number;
+  total_distance_km: number | string | null;
+  last_flight_at: string | null;
+  cancelled_orders: number;
+  total_orders: number;
+  average_duration_seconds: number | null;
+};
+
+type FlightDetail = {
+  flight_id: string;
+  drone_id: string;
+  drone_number: string;
+  order_id: string;
+  order_number: string;
+  user_id: string | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  item_name: string | null;
+  price: number | null;
+  departure_address: string | null;
+  destination_address: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  distance_km: number | string | null;
+  duration_seconds: number | null;
+  flight_status: string | null;
+  order_status: string | null;
+};
+
 const droneStyles: Record<string, string> = {
   "Бос": "border-emerald-500/20 bg-emerald-500/10 text-emerald-400",
   "Ұшуда": "border-violet-500/20 bg-violet-500/10 text-violet-400",
@@ -52,7 +94,7 @@ const droneStyles: Record<string, string> = {
 };
 
 function formatDate(date: string | null | undefined) {
-  if (!date) return "";
+  if (!date) return "Мәлімет жоқ";
 
   return new Date(date).toLocaleString("kk-KZ", {
     day: "2-digit",
@@ -63,18 +105,75 @@ function formatDate(date: string | null | undefined) {
   });
 }
 
+function formatDuration(seconds: number | null | undefined) {
+  if (seconds == null || !Number.isFinite(Number(seconds))) {
+    return "Мәлімет жоқ";
+  }
+
+  const totalSeconds = Math.max(0, Math.round(Number(seconds)));
+  const minutes = Math.floor(totalSeconds / 60);
+  const remainingSeconds = totalSeconds % 60;
+
+  if (minutes === 0) {
+    return `${remainingSeconds} сек.`;
+  }
+
+  if (remainingSeconds === 0) {
+    return `${minutes} мин.`;
+  }
+
+  return `${minutes} мин. ${remainingSeconds} сек.`;
+}
+
+function formatDistance(distance: number | string | null | undefined) {
+  if (distance == null || !Number.isFinite(Number(distance))) {
+    return "Мәлімет жоқ";
+  }
+
+  return `${Number(distance).toFixed(2)} км`;
+}
+
+function StatItem({
+  label,
+  value,
+  icon: Icon,
+}: {
+  label: string;
+  value: string | number;
+  icon: React.ElementType;
+}) {
+  return (
+    <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3">
+      <div className="mb-2 flex items-center gap-2 text-slate-500">
+        <Icon size={15} />
+        <span className="text-xs">{label}</span>
+      </div>
+      <p className="text-lg font-bold text-white">{value}</p>
+    </div>
+  );
+}
+
 export default function ModeratorDronesPage() {
   const supabase = useMemo(() => createClient(), []);
 
   const [drones, setDrones] = useState<Drone[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [stats, setStats] = useState<DroneStats[]>([]);
+  const [flights, setFlights] = useState<FlightDetail[]>([]);
+  const [expandedDrone, setExpandedDrone] = useState<string | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   const loadData = useCallback(async () => {
-    const [droneResult, orderResult] = await Promise.all([
+    const [
+      droneResult,
+      orderResult,
+      statsResult,
+      flightsResult,
+    ] = await Promise.all([
       supabase
         .from("drones")
         .select("*")
@@ -86,13 +185,22 @@ export default function ModeratorDronesPage() {
           "id, order_number, drone_id, status, pickup_address, delivery_address"
         )
         .in("status", ["Жеткізілуде", "Жеткізілді"]),
+
+      supabase
+        .from("drone_statistics")
+        .select("*")
+        .order("drone_number", { ascending: true }),
+
+      supabase
+        .from("drone_flight_details")
+        .select("*")
+        .order("started_at", { ascending: false }),
     ]);
 
     if (droneResult.error) {
       setError("Дрондарды жүктеу қатесі: " + droneResult.error.message);
     } else {
       setDrones((droneResult.data || []) as Drone[]);
-      setError("");
     }
 
     if (orderResult.error) {
@@ -101,11 +209,32 @@ export default function ModeratorDronesPage() {
       setOrders((orderResult.data || []) as Order[]);
     }
 
+    if (statsResult.error) {
+      setError("Статистиканы жүктеу қатесі: " + statsResult.error.message);
+    } else {
+      setStats((statsResult.data || []) as DroneStats[]);
+    }
+
+    if (flightsResult.error) {
+      setError("Ұшу тарихын жүктеу қатесі: " + flightsResult.error.message);
+    } else {
+      setFlights((flightsResult.data || []) as FlightDetail[]);
+    }
+
+    if (
+      !droneResult.error &&
+      !orderResult.error &&
+      !statsResult.error &&
+      !flightsResult.error
+    ) {
+      setError("");
+    }
+
     setLoading(false);
   }, [supabase]);
 
   useEffect(() => {
-    loadData();
+    void loadData();
 
     const dronesChannel = supabase
       .channel("moderator-drones-page")
@@ -117,7 +246,7 @@ export default function ModeratorDronesPage() {
           table: "drones",
         },
         () => {
-          loadData();
+          void loadData();
         }
       )
       .subscribe();
@@ -132,7 +261,22 @@ export default function ModeratorDronesPage() {
           table: "orders",
         },
         () => {
-          loadData();
+          void loadData();
+        }
+      )
+      .subscribe();
+
+    const flightsChannel = supabase
+      .channel("moderator-drones-flights")
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "drone_flight_logs",
+        },
+        () => {
+          void loadData();
         }
       )
       .subscribe();
@@ -140,6 +284,7 @@ export default function ModeratorDronesPage() {
     return () => {
       supabase.removeChannel(dronesChannel);
       supabase.removeChannel(ordersChannel);
+      supabase.removeChannel(flightsChannel);
     };
   }, [loadData, supabase]);
 
@@ -219,12 +364,12 @@ export default function ModeratorDronesPage() {
             Дрондарды басқару
           </h3>
           <p className="mt-1 text-sm text-slate-500">
-            Дрондардың жағдайын және әкімшіден келген хабарламаларды бақылау.
+            Дрондардың жағдайын, статистикасын және әкімшіден келген хабарламаларды бақылау.
           </p>
         </div>
 
         <button
-          onClick={loadData}
+          onClick={() => void loadData()}
           disabled={loading}
           className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-sm text-slate-300 transition hover:bg-white/10 disabled:opacity-50"
         >
@@ -314,7 +459,7 @@ export default function ModeratorDronesPage() {
             Белсенді жеткізулер
           </p>
           <p className="mt-2 text-2xl font-bold text-violet-400">
-            {orders.length}
+            {orders.filter((order) => order.status === "Жеткізілуде").length}
           </p>
         </div>
       </div>
@@ -348,7 +493,16 @@ export default function ModeratorDronesPage() {
           <div className="grid gap-4 p-5 md:grid-cols-2 xl:grid-cols-3">
             {drones.map((drone) => {
               const activeOrder = orders.find(
-                (order) => order.drone_id === drone.id
+                (order) => order.drone_id === drone.id &&
+                  order.status === "Жеткізілуде"
+              );
+
+              const droneStat = stats.find(
+                (stat) => stat.drone_id === drone.id
+              );
+
+              const droneFlights = flights.filter(
+                (flight) => flight.drone_id === drone.id
               );
 
               const battery = Math.max(
@@ -364,6 +518,8 @@ export default function ModeratorDronesPage() {
                 drone.status === "Ақау анықталды" ||
                 drone.status === "Толық техникалық жарамсыз" ||
                 drone.status === "Техникалық жұмыс жүргізілуде";
+
+              const isExpanded = expandedDrone === drone.id;
 
               return (
                 <div
@@ -506,17 +662,205 @@ export default function ModeratorDronesPage() {
                       </div>
                     )}
 
+                    {/* Дрон статистикасы */}
+                    <div className="border-t border-white/[0.07] pt-4">
+                      <div className="mb-3 flex items-center gap-2">
+                        <Activity size={17} className="text-cyan-400" />
+                        <h4 className="text-sm font-semibold text-white">
+                          Дрон статистикасы
+                        </h4>
+                      </div>
+
+                      {droneStat ? (
+                        <div className="grid grid-cols-2 gap-2">
+                          <StatItem
+                            label="Барлық тапсырыс"
+                            value={droneStat.total_orders ?? 0}
+                            icon={Package}
+                          />
+                          <StatItem
+                            label="Сәтті жеткізілген"
+                            value={droneStat.completed_flights ?? 0}
+                            icon={CheckCircle2}
+                          />
+                          <StatItem
+                            label="Белсенді жеткізу"
+                            value={droneStat.active_flights ?? 0}
+                            icon={Plane}
+                          />
+                          <StatItem
+                            label="Болдырылмаған"
+                            value={droneStat.cancelled_orders ?? 0}
+                            icon={XCircle}
+                          />
+                          <StatItem
+                            label="Жалпы қашықтық"
+                            value={formatDistance(droneStat.total_distance_km)}
+                            icon={Route}
+                          />
+                          <StatItem
+                            label="Орташа жеткізу уақыты"
+                            value={formatDuration(droneStat.average_duration_seconds)}
+                            icon={Timer}
+                          />
+                        </div>
+                      ) : (
+                        <p className="rounded-xl border border-white/[0.06] bg-white/[0.03] p-3 text-center text-xs text-slate-500">
+                          Статистика әзірге жоқ
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Ұшу тарихы */}
+                    <div className="border-t border-white/[0.07] pt-4">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedDrone(isExpanded ? null : drone.id)
+                        }
+                        className="flex w-full items-center justify-between gap-3 text-left"
+                      >
+                        <span className="flex items-center gap-2 text-sm font-semibold text-white">
+                          <Clock size={17} className="text-cyan-400" />
+                          Ұшу және тапсырыс тарихы
+                          <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-slate-300">
+                            {droneFlights.length}
+                          </span>
+                        </span>
+
+                        {isExpanded ? (
+                          <ChevronUp size={18} className="text-slate-400" />
+                        ) : (
+                          <ChevronDown size={18} className="text-slate-400" />
+                        )}
+                      </button>
+
+                      {isExpanded && (
+                        <div className="mt-4 space-y-3">
+                          {droneFlights.length === 0 ? (
+                            <p className="rounded-xl border border-white/[0.06] bg-white/[0.03] p-3 text-center text-xs text-slate-500">
+                              Бұл дронның ұшу тарихы жоқ.
+                            </p>
+                          ) : (
+                            droneFlights.map((flight) => (
+                              <div
+                                key={flight.flight_id}
+                                className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"
+                              >
+                                <div className="mb-3 flex items-center justify-between gap-2">
+                                  <p className="text-sm font-bold text-white">
+                                    {flight.order_number || "Тапсырыс"}
+                                  </p>
+
+                                  <span className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[10px] text-slate-300">
+                                    {flight.order_status || flight.flight_status || "Мәлімет жоқ"}
+                                  </span>
+                                </div>
+
+                                <div className="space-y-3 text-xs">
+                                  <div>
+                                    <p className="mb-1 text-slate-500">
+                                      Клиент
+                                    </p>
+                                    <p className="text-slate-200">
+                                      {flight.customer_name || "Мәлімет жоқ"}
+                                    </p>
+                                    {flight.customer_phone && (
+                                      <p className="mt-1 text-slate-400">
+                                        {flight.customer_phone}
+                                      </p>
+                                    )}
+                                  </div>
+
+                                  <div className="flex items-start gap-2">
+                                    <MapPin size={14} className="mt-0.5 shrink-0 text-emerald-400" />
+                                    <div>
+                                      <p className="text-slate-500">
+                                        Алып кету мекенжайы
+                                      </p>
+                                      <p className="mt-1 text-slate-200">
+                                        {flight.departure_address || "Мәлімет жоқ"}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-start gap-2">
+                                    <MapPin size={14} className="mt-0.5 shrink-0 text-cyan-400" />
+                                    <div>
+                                      <p className="text-slate-500">
+                                        Жеткізу мекенжайы
+                                      </p>
+                                      <p className="mt-1 text-slate-200">
+                                        {flight.destination_address || "Мәлімет жоқ"}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <div className="grid grid-cols-2 gap-2 border-t border-white/[0.07] pt-3">
+                                    <div>
+                                      <p className="text-slate-500">
+                                        Ұшу басталды
+                                      </p>
+                                      <p className="mt-1 text-slate-200">
+                                        {formatDate(flight.started_at)}
+                                      </p>
+                                    </div>
+
+                                    <div>
+                                      <p className="text-slate-500">
+                                        Жеткізілді
+                                      </p>
+                                      <p className="mt-1 text-slate-200">
+                                        {formatDate(flight.completed_at)}
+                                      </p>
+                                    </div>
+
+                                    <div>
+                                      <p className="text-slate-500">
+                                        Қашықтық
+                                      </p>
+                                      <p className="mt-1 font-semibold text-white">
+                                        {formatDistance(flight.distance_km)}
+                                      </p>
+                                    </div>
+
+                                    <div>
+                                      <p className="text-slate-500">
+                                        Ұшу уақыты
+                                      </p>
+                                      <p className="mt-1 font-semibold text-white">
+                                        {formatDuration(flight.duration_seconds)}
+                                      </p>
+                                    </div>
+
+                                    <div className="col-span-2">
+                                      <p className="text-slate-500">
+                                        Тапсырыс бағасы
+                                      </p>
+                                      <p className="mt-1 font-semibold text-cyan-300">
+                                        {flight.price != null
+                                          ? `${Number(flight.price).toLocaleString("ru-RU")} ₸`
+                                          : "Мәлімет жоқ"}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+
                     {canReportFault && (
                       <button
-                        onClick={() => reportFault(drone)}
+                        type="button"
+                        onClick={() => void reportFault(drone)}
                         disabled={savingId === drone.id}
                         className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm font-semibold text-red-300 transition hover:bg-red-500/20 disabled:opacity-50"
                       >
                         {savingId === drone.id ? (
-                          <Loader2
-                            size={17}
-                            className="animate-spin"
-                          />
+                          <Loader2 size={17} className="animate-spin" />
                         ) : (
                           <Wrench size={17} />
                         )}
