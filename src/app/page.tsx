@@ -27,7 +27,7 @@ export default function Home() {
     // Авторизация күйінің өзгеруін бақылау
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((_event: string, session: import("@supabase/supabase-js").Session | null) => {
       if (!mounted) return;
 
       const user = session?.user;
