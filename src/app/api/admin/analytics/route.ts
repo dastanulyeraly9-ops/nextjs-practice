@@ -1,53 +1,42 @@
 
+import { NextRequest, NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
-import { NextRequest, NextResponse } from "next/server";
+
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
+const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+
+const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+  auth: {
+    autoRefreshToken: false,
+    persistSession: false,
+  },
+});
+
+function getAstanaDate() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Almaty",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
 
 export async function GET(request: NextRequest) {
-  const responseCookies: {
-    name: string;
-    value: string;
-    options?: any;
-  }[] = [];
-
-  function jsonResponse(data: unknown, status = 200) {
-    const response = NextResponse.json(data, {
-      status,
-      headers: {
-        "Cache-Control": "no-store, max-age=0",
-      },
-    });
-
-    responseCookies.forEach(({ name, value, options }) => {
-      response.cookies.set(name, value, options);
-    });
-
-    return response;
-  }
-
   try {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-    if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
-      return jsonResponse(
-        { error: "Supabase сервер параметрлері табылмады." },
-        500
-      );
-    }
-
+    // Пайдаланушыны тексеру
     const supabase = createServerClient(
       supabaseUrl,
-      supabaseAnonKey,
+      supabaseKey,
       {
         cookies: {
           getAll() {
             return request.cookies.getAll();
           },
           setAll(cookiesToSet) {
-            cookiesToSet.forEach(({ name, value, options }) => {
-              responseCookies.push({ name, value, options });
+            cookiesToSet.forEach(({ name, value }) => {
+              request.cookies.set(name, value);
             });
           },
         },
@@ -60,75 +49,69 @@ export async function GET(request: NextRequest) {
     } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return jsonResponse(
-        { error: "Авторизация қажет." },
-        401
+      return NextResponse.json(
+        { error: "Авторизация қажет" },
+        { status: 401 }
       );
     }
 
-    const adminClient = createClient(supabaseUrl, serviceRoleKey, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    });
+    // Әкімші рөлін тексеру
+    const { data: profile, error: profileError } =
+      await adminClient
+        .from("profiles")
+        .select("role")
+        .eq("id", user.id)
+        .single();
 
-    const { data: adminProfile, error: profileError } = await adminClient
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .single();
-
-    if (profileError || adminProfile?.role !== "ADMIN") {
-      return jsonResponse(
-        { error: "Бұл бөлімге тек әкімші кіре алады." },
-        403
+    if (profileError || profile?.role !== "ADMIN") {
+      return NextResponse.json(
+        { error: "Қолжетімділік жоқ" },
+        { status: 403 }
       );
     }
 
+    // Базадан статистиканы алу
     const [
-      usersCountResult,
-      moderatorsCountResult,
-      adminsCountResult,
-      ordersCountResult,
-      dronesCountResult,
+      usersCount,
+      moderatorsCount,
+      adminsCount,
+      ordersCount,
+      dronesCount,
       profilesResult,
       ordersResult,
       dronesResult,
     ] = await Promise.all([
       adminClient
         .from("profiles")
-        .select("id", { count: "exact", head: true })
+        .select("*", { count: "exact", head: true })
         .eq("role", "USER"),
 
       adminClient
         .from("profiles")
-        .select("id", { count: "exact", head: true })
+        .select("*", { count: "exact", head: true })
         .eq("role", "MODERATOR"),
 
       adminClient
         .from("profiles")
-        .select("id", { count: "exact", head: true })
+        .select("*", { count: "exact", head: true })
         .eq("role", "ADMIN"),
 
       adminClient
         .from("orders")
-        .select("id", { count: "exact", head: true }),
+        .select("*", { count: "exact", head: true }),
 
       adminClient
         .from("drones")
-        .select("id", { count: "exact", head: true }),
+        .select("*", { count: "exact", head: true }),
 
       adminClient
         .from("profiles")
         .select("role, created_at")
-        .order("created_at", { ascending: false })
         .range(0, 9999),
 
       adminClient
         .from("orders")
         .select("created_at, status, price")
-        .order("created_at", { ascending: false })
         .range(0, 9999),
 
       adminClient
@@ -137,82 +120,146 @@ export async function GET(request: NextRequest) {
         .range(0, 9999),
     ]);
 
-    const results = [
-      usersCountResult,
-      moderatorsCountResult,
-      adminsCountResult,
-      ordersCountResult,
-      dronesCountResult,
-      profilesResult,
-      ordersResult,
-      dronesResult,
-    ];
+    const queryErrors = [
+      usersCount.error,
+      moderatorsCount.error,
+      adminsCount.error,
+      ordersCount.error,
+      dronesCount.error,
+      profilesResult.error,
+      ordersResult.error,
+      dronesResult.error,
+    ].filter(Boolean);
 
-    const failedResult = results.find((result) => result.error);
+    if (queryErrors.length > 0) {
+      console.error("Analytics query error:", queryErrors);
 
-    if (failedResult?.error) {
-      console.error("Analytics query error:", failedResult.error);
-
-      return jsonResponse(
-        { error: "Аналитика деректерін жүктеу мүмкін болмады." },
-        500
+      return NextResponse.json(
+        { error: "Аналитика деректерін алу мүмкін болмады" },
+        { status: 500 }
       );
     }
 
-    const orders = ordersResult.data || [];
-    const profiles = profilesResult.data || [];
-    const drones = dronesResult.data || [];
+    const profiles = profilesResult.data ?? [];
+    const orders = ordersResult.data ?? [];
+    const drones = dronesResult.data ?? [];
 
-    const validPrices = orders
-      .map((order) => Number(order.price))
-      .filter((price) => Number.isFinite(price) && price > 0);
+    // Қаржылық көрсеткіштер
+    const pricedOrders = orders.filter(
+      (order) =>
+        Number.isFinite(Number(order.price)) &&
+        Number(order.price) > 0
+    );
 
-    const totalOrderValue = validPrices.reduce(
-      (sum, price) => sum + price,
+    const totalOrderValue = pricedOrders.reduce(
+      (sum, order) => sum + Number(order.price),
       0
     );
 
     const averageOrderValue =
-      validPrices.length > 0
-        ? totalOrderValue / validPrices.length
+      pricedOrders.length > 0
+        ? totalOrderValue / pricedOrders.length
         : 0;
 
-    const droneBatteryValues = drones
+    // Орташа батарея қуаты
+    const batteryValues = drones
       .map((drone) => Number(drone.battery_percent))
-      .filter(
-        (battery) =>
-          Number.isFinite(battery) && battery >= 0 && battery <= 100
-      );
+      .filter((value) => Number.isFinite(value));
 
     const averageBattery =
-      droneBatteryValues.length > 0
-        ? droneBatteryValues.reduce((sum, value) => sum + value, 0) /
-          droneBatteryValues.length
-        : null;
+      batteryValues.length > 0
+        ? batteryValues.reduce((sum, value) => sum + value, 0) /
+          batteryValues.length
+        : 0;
 
-    return jsonResponse({
-      metrics: {
-        users: usersCountResult.count ?? 0,
-        moderators: moderatorsCountResult.count ?? 0,
-        admins: adminsCountResult.count ?? 0,
-        orders: ordersCountResult.count ?? 0,
-        drones: dronesCountResult.count ?? 0,
-        totalOrderValue,
-        averageOrderValue,
-        pricedOrders: validPrices.length,
-        averageBattery,
-      },
-      profiles,
-      orders,
-      drones,
-      generatedAt: new Date().toISOString(),
+    // Тапсырыс статустары
+    const orderStatuses: Record<string, number> = {};
+
+    orders.forEach((order) => {
+      const status = order.status || "Белгісіз";
+
+      orderStatuses[status] =
+        (orderStatuses[status] || 0) + 1;
     });
+
+    // Дрон статустары
+    const droneStatuses: Record<string, number> = {};
+
+    drones.forEach((drone) => {
+      const status = drone.status || "Белгісіз";
+
+      droneStatuses[status] =
+        (droneStatuses[status] || 0) + 1;
+    });
+
+    // Жалпы көрсеткіштер
+    const metrics = {
+      users: usersCount.count ?? 0,
+      moderators: moderatorsCount.count ?? 0,
+      admins: adminsCount.count ?? 0,
+      orders: ordersCount.count ?? 0,
+      drones: dronesCount.count ?? 0,
+      totalOrderValue,
+      averageOrderValue,
+      pricedOrders: pricedOrders.length,
+      averageBattery,
+    };
+
+    // Күнделікті аналитиканы Supabase-ке сақтау
+    const snapshotDate = getAstanaDate();
+
+    const { error: snapshotError } = await adminClient
+      .from("analytics_snapshots")
+      .upsert(
+        {
+          snapshot_date: snapshotDate,
+          total_users: metrics.users,
+          total_moderators: metrics.moderators,
+          total_admins: metrics.admins,
+          total_orders: metrics.orders,
+          total_drones: metrics.drones,
+          total_order_value: totalOrderValue,
+          average_order_value: averageOrderValue,
+          average_battery: averageBattery,
+          order_statuses: orderStatuses,
+          drone_statuses: droneStatuses,
+          updated_at: new Date().toISOString(),
+        },
+        {
+          onConflict: "snapshot_date",
+        }
+      );
+
+    if (snapshotError) {
+      console.error("Analytics snapshot save error:", snapshotError);
+
+      return NextResponse.json(
+        { error: "Аналитиканы базаға сақтау мүмкін болмады" },
+        { status: 500 }
+      );
+    }
+
+    // Қазіргі аналитика бетіне бұрынғы форматта жауап қайтару
+    return NextResponse.json(
+      {
+        metrics,
+        profiles,
+        orders,
+        drones,
+        generatedAt: new Date().toISOString(),
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+        },
+      }
+    );
   } catch (error) {
     console.error("Analytics API error:", error);
 
-    return jsonResponse(
-      { error: "Серверде күтпеген қате пайда болды." },
-      500
+    return NextResponse.json(
+      { error: "Сервер қатесі" },
+      { status: 500 }
     );
   }
 }
