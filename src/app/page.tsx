@@ -27,21 +27,26 @@ export default function Home() {
     // Авторизация күйінің өзгеруін бақылау
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event: string, session: import("@supabase/supabase-js").Session | null) => {
-      if (!mounted) return;
+    } = supabase.auth.onAuthStateChange(
+      (
+        _event: import("@supabase/supabase-js").AuthChangeEvent,
+        session: import("@supabase/supabase-js").Session | null
+      ) => {
+        if (!mounted) return;
 
-      const user = session?.user;
+    const user = session?.user;
 
-      setProfileName(
-        user
-          ? user.user_metadata?.full_name ||
-              user.email?.split("@")[0] ||
-              "Профиль"
-          : null
-      );
+    setProfileName(
+      user
+        ? user.user_metadata?.full_name ||
+            user.email?.split("@")[0] ||
+            "Профиль"
+        : null
+    );
 
-      setAuthLoading(false);
-    });
+    setAuthLoading(false);
+  }
+);
 
     // Алғашқы авторизация күйін тексеру
     async function checkUser() {
